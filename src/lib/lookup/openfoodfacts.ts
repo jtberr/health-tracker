@@ -18,7 +18,7 @@ import { lookupTimeoutSignal } from "./timeout";
 // outbound call short of stubbing global `fetch`. Not wired into `.github/workflows/ci.yml` by
 // this change (that file is architect-owned); this only makes the seam exist.
 const OPEN_FOOD_FACTS_BASE_URL =
-  process.env.OPEN_FOOD_FACTS_BASE_URL ?? "https://world.openfoodfacts.org/api/v2/product";
+  process.env.OPEN_FOOD_FACTS_BASE_URL?.trim() || "https://world.openfoodfacts.org/api/v2/product";
 
 export type OpenFoodFactsLookupResult =
   | { ok: true; found: true; product: unknown }

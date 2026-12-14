@@ -26,8 +26,12 @@ describe("unitFromServingLabel -- degenerate labels", () => {
     expect(unitFromServingLabel("1e3 g")).toBeNull();
   });
 
-  it("rejects a fraction label (1/2 cup) rather than reading it as 1", () => {
-    expect(unitFromServingLabel("1/2 cup")).toBeNull();
+  it("reads a fraction label (1/2 cup) as 0.5, never as 1 (Phase 6b: real Branded labels use fractions)", () => {
+    expect(unitFromServingLabel("1/2 cup")).toEqual({ quantity: 0.5, unit: "cup" });
+  });
+
+  it("rejects a zero-denominator fraction", () => {
+    expect(unitFromServingLabel("1/0 cup")).toBeNull();
   });
 
   it("rejects a unit-only label", () => {
@@ -157,12 +161,12 @@ describe("normalizeUsdaFood -- degenerate nutrition", () => {
     expect(normalizeUsdaFood({ fdcId: 1, description: "Inf", foodNutrients: [energy(Infinity)] })).toBeNull();
   });
 
-  it("ignores a household serving when servingSizeUnit is not grams", () => {
+  it("ignores a household serving when servingSizeUnit is not a gram/millilitre spelling", () => {
     const candidate = normalizeUsdaFood({
       fdcId: 1,
-      description: "MlServing",
-      servingSize: 240,
-      servingSizeUnit: "ml",
+      description: "OzServing",
+      servingSize: 8,
+      servingSizeUnit: "oz",
       householdServingFullText: "1 cup",
       foodNutrients: [energy(40)],
     });

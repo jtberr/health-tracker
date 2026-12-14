@@ -45,6 +45,15 @@ describe("fetchOpenFoodFactsProduct", () => {
     expect(String(url)).toContain("world.openfoodfacts.org");
   });
 
+  it("falls back to the default when OPEN_FOOD_FACTS_BASE_URL is empty or whitespace", async () => {
+    vi.stubEnv("OPEN_FOOD_FACTS_BASE_URL", "  ");
+    const { fetchOpenFoodFactsProduct } = await import("./openfoodfacts");
+    await fetchOpenFoodFactsProduct("012345678905");
+
+    const [url] = fetchSpy.mock.calls[0] as [string, RequestInit | undefined];
+    expect(String(url)).toContain("world.openfoodfacts.org");
+  });
+
   it("honors OPEN_FOOD_FACTS_BASE_URL as a test/CI injection seam (N-3)", async () => {
     vi.stubEnv("OPEN_FOOD_FACTS_BASE_URL", "http://127.0.0.1:9999/mock-off");
     const { fetchOpenFoodFactsProduct } = await import("./openfoodfacts");

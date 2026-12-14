@@ -102,6 +102,7 @@ describe("normalizeOpenFoodFactsProduct", () => {
       unit: "g",
       caloriesPerUnit: 3.8,
       proteinGPerUnit: 0.13,
+      basis: "per100g",
     });
   });
 
@@ -148,6 +149,7 @@ describe("normalizeOpenFoodFactsProduct", () => {
       unit: "g",
       caloriesPerUnit: 0,
       proteinGPerUnit: 0,
+      basis: "per100g",
     });
   });
 
@@ -261,21 +263,50 @@ describe("normalizeUsdaFood", () => {
       unit: "g",
       caloriesPerUnit: 1.2,
       proteinGPerUnit: 0.22,
+      basis: "per100g",
     });
   });
 
-  it("falls back to quantity 100 / unit g when servingSizeUnit isn't grams", () => {
+  it("falls back to quantity 100 / unit g when servingSizeUnit is a unit it can't scale by", () => {
     const candidate = normalizeUsdaFood({
       fdcId: 1,
-      description: "Some Liquid",
+      description: "Some Food",
       servingSize: 8,
-      servingSizeUnit: "ml",
+      servingSizeUnit: "oz",
       householdServingFullText: "1 cup",
       foodNutrients: [{ nutrientId: 1008, nutrientName: "Energy", unitName: "KCAL", value: 50 }],
     });
 
     expect(candidate?.quantity).toBe(100);
     expect(candidate?.unit).toBe("g");
+    expect(candidate?.basis).toBe("per100g");
+  });
+
+  it("scales a millilitre serving like a gram one (Branded nutrients are per 100 ml; captured data, Phase 6b)", () => {
+    const candidate = normalizeUsdaFood({
+      fdcId: 1,
+      description: "Some Liquid",
+      servingSize: 240,
+      servingSizeUnit: "ml",
+      householdServingFullText: "1 cup",
+      foodNutrients: [{ nutrientId: 1008, nutrientName: "Energy", unitName: "KCAL", value: 62 }],
+    });
+
+    expect(candidate).toMatchObject({ quantity: 1, unit: "cup" });
+    expect(candidate?.caloriesPerUnit).toBeCloseTo(148.8, 5);
+  });
+
+  it("labels an unparseable millilitre serving as per 100 ml, not 100 g", () => {
+    const candidate = normalizeUsdaFood({
+      fdcId: 1,
+      description: "Some Liquid",
+      servingSize: 240,
+      servingSizeUnit: "MLT",
+      householdServingFullText: "Frosted thing",
+      foodNutrients: [{ nutrientId: 1008, nutrientName: "Energy", unitName: "KCAL", value: 62 }],
+    });
+
+    expect(candidate).toMatchObject({ quantity: 100, unit: "ml", basis: "per100ml" });
   });
 
   it("matches the kcal energy entry by nutrientId even when a kJ entry for the same name is present first", () => {
@@ -328,5 +359,64 @@ describe("normalizeUsdaFood", () => {
   it("returns null for a non-object food", () => {
     expect(normalizeUsdaFood(null)).toBeNull();
     expect(normalizeUsdaFood("nope")).toBeNull();
+  });
+});
+
+describe("unitFromServingLabel -- Phase 6b loosening (shapes seen in real USDA data)", () => {
+  it("parses simple fractions", () => {
+    expect(unitFromServingLabel("1/2 cup")).toEqual({ quantity: 0.5, unit: "cup" });
+    expect(unitFromServingLabel("3/4 cup")).toEqual({ quantity: 0.75, unit: "cup" });
+  });
+
+  it("rounds a repeating fraction to 3 places so the quantity field stays readable", () => {
+    expect(unitFromServingLabel("1/3 cup")).toEqual({ quantity: 0.333, unit: "cup" });
+    expect(unitFromServingLabel("2/3 cup")).toEqual({ quantity: 0.667, unit: "cup" });
+  });
+
+  it("parses a mixed number", () => {
+    expect(unitFromServingLabel("1 1/2 cup")).toEqual({ quantity: 1.5, unit: "cup" });
+  });
+
+  it("still reads a plain decimal and a plain integer as before", () => {
+    expect(unitFromServingLabel("0.25 cup")).toEqual({ quantity: 0.25, unit: "cup" });
+    expect(unitFromServingLabel("2 tbsp")).toEqual({ quantity: 2, unit: "tbsp" });
+  });
+
+  it("ignores a trailing '| ABOUT' note (a real Branded record: '0.667 CUP | ABOUT')", () => {
+    expect(unitFromServingLabel("0.667 CUP | ABOUT")).toEqual({ quantity: 0.667, unit: "cup" });
+  });
+
+  it("maps USDA's ONZ / OZA / GRM spellings to oz / fl oz / g", () => {
+    expect(unitFromServingLabel("3 ONZ")).toEqual({ quantity: 3, unit: "oz" });
+    expect(unitFromServingLabel("8 OZA")).toEqual({ quantity: 8, unit: "fl oz" });
+    expect(unitFromServingLabel("15 GRM")).toEqual({ quantity: 15, unit: "g" });
+  });
+
+  it("rejects a label that starts with a word, even one containing a fraction later", () => {
+    expect(unitFromServingLabel("with 1/2 cup skim milk")).toBeNull();
+    expect(unitFromServingLabel("Frosted Cheerios")).toBeNull();
+  });
+});
+
+describe("normalizeUsdaFood -- energy fallback (Phase 6b)", () => {
+  it("uses Atwater energy (2047) when there is no 1008 entry", () => {
+    const candidate = normalizeUsdaFood({
+      fdcId: 779,
+      description: "Rice, white, puffed",
+      foodNutrients: [{ nutrientId: 2047, nutrientName: "Energy (Atwater General Factors)", unitName: "KCAL", value: 371 }],
+    });
+    expect(candidate?.caloriesPerUnit).toBeCloseTo(3.71, 6);
+  });
+
+  it("prefers 1008 over 2047 when both are present", () => {
+    const candidate = normalizeUsdaFood({
+      fdcId: 1,
+      description: "Both",
+      foodNutrients: [
+        { nutrientId: 2047, nutrientName: "Energy (Atwater General Factors)", unitName: "KCAL", value: 999 },
+        { nutrientId: 1008, nutrientName: "Energy", unitName: "KCAL", value: 100 },
+      ],
+    });
+    expect(candidate?.caloriesPerUnit).toBe(1);
   });
 });

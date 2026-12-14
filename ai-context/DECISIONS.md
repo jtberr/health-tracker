@@ -2833,3 +2833,162 @@ change would touch four already-reviewed surfaces to fix one).
 **Not covered here**: `actionError` (a failed copy/delete) still renders in the page flow above the form and
 has the same out-of-view weakness, so a failed list-triggered action can still go unseen. Left alone
 deliberately — the report was about success feedback, and whether errors should also float is a separate call.
+
+### AI nutrition estimate is a fourth lookup source behind the same proxy pattern, prefilling ONE entry for review (Phase 10, designed — not yet built)
+**Date**: 2026-12-01
+**Status**: Designed. **Blocked on Jeff's answers** to the provider, data-flow consent, model and spend-cap
+questions (design doc §5, "Phase 10 … questions Jeff must answer"). The entries below record the design calls;
+the four open ones are listed at the end and must be recorded here as decided before a developer starts.
+**Decision**: Add a third "Describe" tab to the shared `FoodLookupPanel` (so it appears in both
+`FoodEntryForm` and `MealItemForm`), backed by a new auth-gated `POST /api/lookup/estimate` Route Handler, a
+server-only `lib/lookup/anthropic.ts` adapter and a pure `lib/domain/ai-estimate.ts` normalizer. The result is a
+`FoodCandidate` with `source: "ai_estimate"` plus estimate details (confidence, assumptions, ingredient
+breakdown), picked into the form exactly like a USDA/OFF result — prefill for review, never auto-submit. When a
+USDA search returns nothing, an "Estimate it with AI instead" button switches to the tab with the text carried
+over, but does not run the estimate.
+**Why**: Phase 6 already built every seam this needs — proxy pattern, common candidate type, per-unit
+normalization, a pick handler in both forms — so the honest answer to "is it feasible?" is yes, and small.
+Reusing those seams keeps the AI path reviewable against the three existing lookups instead of inventing a
+parallel one. The hand-off is explicit rather than automatic because each estimate sends the user's text to a
+new third party and costs money; neither should happen without a deliberate press.
+**Rejected**: an automatic AI fallback on every empty search; replacing USDA search with AI; a separate
+"AI log" screen.
+
+### Composite foods: one aggregate estimate per request; the breakdown is shown, not split (Phase 10)
+**Date**: 2026-12-01
+**Decision**: The model returns per-ingredient figures; the app sums them into one total and prefills one entry
+(or one saved-meal item) named for the dish. The ingredient breakdown and the model's assumptions are displayed
+on the result card so the user can check them, but are not stored.
+**Why**: The forms prefill exactly one row. Splitting into N entries needs a batch-insert path with its own
+validation, future-day cap, shared `consumed_at` and partial-failure story — a phase of its own, not a prefill.
+One entry works with everything that already exists (smart time default, copy, "Log again", save-as-meal). The
+schema already returns ingredients individually, so a later "Use as separate items" (N entries sharing one
+`consumed_at`, forming one exact-timestamp group, or N `meal_items`) needs no prompt or schema change.
+
+### AI estimate totals are computed in code from the ingredient list, then normalized to per-unit (Phase 10)
+**Date**: 2026-12-01
+**Decision**: `normalizeAiEstimate` ignores any model-stated total, sums the ingredient calories/protein itself,
+and converts to per-unit with the existing `perUnitFromTotal(total, portionQuantity)`. Portion quantity/unit come
+from the user's own words where given ("2 slices" → 2 / "slice"), else 1 / "serving". It re-validates every
+number (finite, non-negative, quantity > 0, total ≤ 20,000 kcal) and returns `null` — surfaced as "unavailable" —
+for anything else.
+**Why**: Models' totals and their own line items disagree often enough to matter, and summing is exact.
+Per-unit storage is what makes a later quantity edit recompute correctly through the generated columns, the same
+single quantity model every other candidate uses. Schema-valid JSON is not the same as sane numbers, so the pure
+normalizer is the last gate before a value can reach a saveable form.
+
+### "This is an estimate" is shown on the result card and in the form, but not persisted (Phase 10)
+**Date**: 2026-12-01
+**Decision**: The result card carries an "AI estimate" status pill, confidence in words, the assumptions and the
+breakdown, and portion totals. After picking, both forms show "Prefilled from an AI estimate — check the numbers
+before saving" until they remount. No `source`/provenance column is added.
+**Why**: An estimate is not label data and the user must see that and see what it rests on before trusting it.
+Persisting provenance would need a migration on two tables and would make AI the only lookup source ever
+recorded; once the user has reviewed and saved, the number is theirs. Left as an explicit option for Jeff (§5).
+
+### Anthropic adapter: official SDK, structured outputs, stop_reason checked first, retries off, 20 s timeout, nothing identifying sent (Phase 10)
+**Date**: 2026-12-01
+**Decision**: `@anthropic-ai/sdk` (server-only, `ANTHROPIC_API_KEY`), model from `ANTHROPIC_MODEL` with a
+default, `output_config.effort: "low"`, structured output via a JSON schema, `stop_reason` checked before content
+(`"refusal"` → 200 with `candidate: null, reason: "refused"`; `"max_tokens"` → 502), SDK retries disabled, and a
+new `AI_ESTIMATE_TIMEOUT_MS = 20_000` passed through the existing `lookupTimeoutSignal`; the browser waits 5 s
+longer so the server times out first. The request contains a fixed system prompt, the delimited description and
+the schema — no `metadata.user_id`, email or other identifier.
+**Why**: The SDK is the conventional, maintained client; it is the repo's first provider SDK (the other adapters
+use plain `fetch`), flagged as a deliberate choice. Its env-overridable base URL keeps the same test seam the
+other adapters have. Retries are off because default SDK retries silently multiply latency and cost past the
+timeout budget. An LLM call is slower than a database GET, so it gets its own timeout rather than the 10 s one.
+POST rather than GET (a deviation from the other two lookup routes) keeps descriptions out of URLs and logs.
+
+### AI estimate rate limit is a separate per-user bucket; the real spend cap is the provider console limit (Phase 10)
+**Date**: 2026-12-01
+**Decision**: Generalise `lib/lookup/rate-limit.ts` to named buckets; the AI bucket allows 10 per minute and
+100 per rolling 24 h per user, independent of USDA's 30/min. A monthly spend limit is set in the provider console.
+**Why**: Same reasoning and same accepted limitations as the 2026-07-26 USDA limiter (in-memory, resets on cold
+start), so it guards against a runaway client but cannot guarantee spend. The console limit is the backstop that
+holds regardless of how many server instances exist.
+
+### Photo input deferred out of Phase 10 v1
+**Date**: 2026-12-01
+**Decision**: v1 accepts a text description only.
+**Why**: Photos add camera/upload UI, a much more sensitive payload (people, rooms, EXIF location), hosting
+request-size limits, and estimate portions worse than a description that states amounts. A later phase can add
+an image field to the same route, strip metadata before sending, and reuse the same result card.
+
+### USDA "always 100 g": Phase 6b, its own change ahead of Phase 10; the row-display fix moves into it
+**Date**: 2026-12-01
+**Decision**: Jeff's report that every USDA search result arrives as 100 g becomes **Phase 6b**, its own
+change rather than part of Phase 10. **Part 1** goes straight to a developer:
+- capture real USDA search responses as test fixtures;
+- fix the result-row display (show the total for the stated quantity, and say "per 100 g" plainly);
+- loosen serving parsing (simple fractions, real gram-unit spellings), but only where the captured data shows
+  it is needed.
+
+**Part 2**, which needs Jeff's go-ahead, fetches one food's household portions from USDA's per-food details
+endpoint when the user picks a 100 g result, and offers them in a small "Portion" select. The "100 g — 2 kcal"
+row bug, found in the Phase 10 design, moves out of Phase 10 into Part 1.
+**Approved (Jeff, 2026-12-01): both parts.** Part 2 (the extra per-pick USDA call and the "Portion" select)
+is in scope for Phase 6b, so the whole phase goes to a developer together.
+**Why**: From the code, the 100 g result is the fallback branch of `normalizeUsdaFood`. That branch runs unless
+all three hold: a parseable `householdServingFullText`, a positive `servingSize`, and `servingSizeUnit` exactly
+"g". The search request sends no `dataType` filter and no follow-up call is ever made. `unitFromServingLabel`
+rejects fractions like "1/2 cup", and every USDA fixture in the repo is hand-written, so the serving branch has
+never been checked against real data. Generic foods (Foundation/SR Legacy/FNDDS) very likely carry no serving
+fields in search results and have household measures only in the details endpoint. That is
+**unverified** (the design session had no network access), which is why capturing real responses is Part 1's
+first step. So it is both a provider limitation and a code bug. It is an existing-feature defect, and Phase 10
+is blocked on Jeff's answers, so tying the fix to Phase 10 would leave a known display bug waiting on an
+unrelated decision.
+**Rejected**:
+- Fetching details for every search result. That's about 11 times the USDA usage of a search, plus latency on
+  every search to save one tap.
+- A `dataType` filter. Branded-only loses generic foods; excluding Branded fixes nothing.
+- A guessed default portion per food. It's a heuristic, and the data already has real portions.
+- Folding this into Phase 10.
+**Correction to the Phase 10 entries above**: the result-row display fix they mention now belongs to Phase 6b,
+not Phase 10.
+
+**Open, must be decided by Jeff before Phase 10 implementation (record the answers here):**
+1. Provider — recommended Anthropic.
+2. Consent to sending free-text food descriptions (no identity) to that provider; Jeff to review the provider's
+   current data-retention/training terms himself.
+3. Model — recommended `claude-sonnet-5-5` (≈ $0.006/estimate); `claude-opus-5-5` (≈ $0.012) or
+   `claude-haiku-5-5` (≈ $0.0003) are the alternatives. Cost table in design doc §5.
+4. Monthly spend limit in the provider console (suggested $10).
+Non-blocking, with defaults: photos deferred; per-ingredient split deferred; no persisted "AI" marker; available
+to every signed-in user.
+
+### Phase 6b as built: what real USDA data showed, and four implementation decisions that depart from or extend the design
+**Date**: 2026-12-01
+**Decision**: Phase 6b (both parts) was implemented after capturing ~160 real USDA search results and 13 real
+details responses. The design's unverified claim is **confirmed**: Foundation, SR Legacy and Survey (FNDDS) search
+results carry no `servingSize`/`servingSizeUnit`/`householdServingFullText`; only Branded results do. Real data
+also showed three things the design did not anticipate, each handled:
+1. **ml and MLT servings are scaled, not rejected.** 30 of ~60 Branded serving units were `ml`/`MLT` (milk, juice,
+   oil), plus `GRM`. Branded nutrients are per 100 g *or per 100 ml to match the serving unit* (checked: whole milk
+   62 kcal/100 ml x 2.4 = 149 = the label's 240 ml figure), so a ml serving scales by `servingSize / 100` exactly
+   like grams. The design only said to accept "gram spellings"; accepting `g`/`GRM`/`ml`/`MLT` is the same rule
+   applied to what the data actually contains. An unparseable ml serving falls back to "per 100 ml", never "100 g".
+2. **`FoodCandidate` gains an optional `basis: "per100g" | "per100ml"`**, set only on the flat fallback. It drives
+   the "Per 100 g" row label and is the gate for Part 2: portions (gram weights) are offered only for a USDA
+   `per100g` result, never a per-100 ml one, never Branded (their details have `foodPortions: []`), never Open Food
+   Facts. Chosen over inferring "is this the fallback" from `quantity === 100 && unit === "g"`, which would also
+   match a genuine "100 g" serving.
+3. **The details endpoint has three `foodPortions` shapes**, so `usdaPortionsFromFood` is more than a field copy:
+   Foundation (`measureUnit.name` + `modifier`), SR Legacy (`measureUnit.name` is the placeholder "undetermined",
+   words in `modifier`), FNDDS (no `amount`, words in `portionDescription`, `modifier` is a numeric code that must
+   never be shown). It drops FNDDS "Quantity not specified", the regulatory "RACC" measure and any portion without a
+   positive gram weight. `format=abridged` drops `foodPortions`, so the route fetches the full response (about
+   480 KB for a Foundation food, server-side only; only the extracted portions go to the browser).
+4. **Energy falls back to 2047/2048** (Atwater) when 1008 is absent; one Foundation record ("Rice, white, puffed")
+   was otherwise dropped entirely.
+Other choices: fractions are rounded to 3 decimals in the *quantity* (1/3 reads 0.333) with per-unit derived from
+that rounded quantity, so `quantity x perUnit` still equals the label total; ONZ/OZA/GRM map to oz/fl oz/g (every
+"8 OZA" record sampled was a 240 ml serving); `/api/lookup/usda-food` shares the `/search` rate-limit bucket and
+accepts only 1-12 digit ids because the id is interpolated into a URL path; the new `USDA_FOOD_URL` env var
+mirrors `USDA_SEARCH_URL` as a test seam.
+**Why**: "Loosen only where the captured data shows it is needed" was the design's own rule; every change above is
+tied to a captured response (and pinned by a test built from it) rather than to a guess.
+**Not decided, left as known limits**: some Branded records carry a wrong `servingSize` (a real `1 g` beside `0.95
+ONZ`), which makes that row's totals wrong and cannot be detected cheaply; USDA's wording is kept lower-cased ("nlea
+serving"); and the Playwright acceptance rows the design lists for Part 2 were not written (qa-reviewer's suite).

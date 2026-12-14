@@ -1,7 +1,13 @@
 "use client";
 
-import { useId, useState, type KeyboardEvent } from "react";
-import type { FoodCandidate } from "@/lib/domain/lookup";
+import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import {
+  candidateForUsdaPortion,
+  candidateTotals,
+  canOfferUsdaPortions,
+  type FoodCandidate,
+  type UsdaPortion,
+} from "@/lib/domain/lookup";
 import { lookupTimeoutSignal } from "@/lib/lookup/timeout";
 import { Button } from "@/components/ui/Button";
 import { DisclosureButton } from "@/components/ui/DisclosureButton";
@@ -15,6 +21,24 @@ export type FoodLookupPanelProps = {
 
 type Tab = "search" | "barcode";
 type LookupStatus = "idle" | "loading" | "error" | "empty" | "results";
+
+/** A result row that has been expanded to offer household portions (Phase 6b Part 2). */
+type PortionChoice = { rowKey: string; candidate: FoodCandidate; portions: UsdaPortion[] };
+
+/**
+ * What a result row says about its figures: the TOTAL for the stated quantity (never the per-unit
+ * figure -- that printed "100 g — 2 kcal"), and "Per 100 g" plainly when it's the flat fallback.
+ */
+function describeCandidate(candidate: FoodCandidate): string {
+  const { calories, proteinG } = candidateTotals(candidate);
+  const amount =
+    candidate.basis === "per100g"
+      ? "Per 100 g"
+      : candidate.basis === "per100ml"
+        ? "Per 100 ml"
+        : `${candidate.quantity} ${candidate.unit ?? "unit"}`;
+  return `${amount} — ${calories} kcal · ${proteinG} g protein`;
+}
 
 /**
  * Barcode + description-search UI (design doc §3.1 `food/FoodLookupPanel.tsx`), embedded directly
@@ -44,6 +68,20 @@ export function FoodLookupPanel({ onPick }: FoodLookupPanelProps) {
   const [status, setStatus] = useState<LookupStatus>("idle");
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [results, setResults] = useState<FoodCandidate[]>([]);
+  // Phase 6b Part 2: the row currently expanded to a "Portion" select, and the row whose details are
+  // being fetched. `pickToken` discards a details response that arrives after the user moved on.
+  const [portionChoice, setPortionChoice] = useState<PortionChoice | null>(null);
+  const [selectedPortion, setSelectedPortion] = useState(0);
+  const [resolvingRowKey, setResolvingRowKey] = useState<string | null>(null);
+  const pickToken = useRef(0);
+
+  // A pending details fetch must never call `onPick` after the component is gone.
+  useEffect(() => {
+    const token = pickToken;
+    return () => {
+      token.current += 1;
+    };
+  }, []);
 
   async function runSearch() {
     const trimmed = query.trim();
@@ -51,6 +89,7 @@ export function FoodLookupPanel({ onPick }: FoodLookupPanelProps) {
 
     setStatus("loading");
     setErrorMessage(null);
+    clearPortionState();
     try {
       const response = await fetch(`/api/lookup/search?query=${encodeURIComponent(trimmed)}`, {
         signal: lookupTimeoutSignal(),
@@ -84,6 +123,7 @@ export function FoodLookupPanel({ onPick }: FoodLookupPanelProps) {
     setStatus("loading");
     setErrorMessage(null);
     setResults([]);
+    clearPortionState();
     try {
       const response = await fetch(`/api/lookup/barcode?barcode=${encodeURIComponent(barcode)}`, {
         signal: lookupTimeoutSignal(),
@@ -117,12 +157,65 @@ export function FoodLookupPanel({ onPick }: FoodLookupPanelProps) {
     }
   }
 
+  function clearPortionState() {
+    pickToken.current += 1;
+    setPortionChoice(null);
+    setSelectedPortion(0);
+    setResolvingRowKey(null);
+  }
+
+  function switchTab(next: Tab) {
+    if (next !== tab) clearPortionState();
+    setTab(next);
+  }
+
   function handlePick(candidate: FoodCandidate) {
+    pickToken.current += 1;
     onPick(candidate);
     setOpen(false);
     setResults([]);
     setStatus("idle");
     setQuery("");
+    setPortionChoice(null);
+    setSelectedPortion(0);
+    setResolvingRowKey(null);
+  }
+
+  /**
+   * "Use this" on a result. A USDA result that took the flat per-100 g branch gets ONE details fetch for
+   * its household portions; if any come back the row expands to a "Portion" select. Every other result,
+   * and every failure of that fetch (error, timeout, rate limit, no portions), picks the candidate as-is
+   * -- silently, so lookup never blocks logging. Never auto-submits either way.
+   */
+  async function handleUse(candidate: FoodCandidate, rowKey: string) {
+    if (!canOfferUsdaPortions(candidate)) {
+      handlePick(candidate);
+      return;
+    }
+
+    const token = ++pickToken.current;
+    setResolvingRowKey(rowKey);
+    let portions: UsdaPortion[] = [];
+    try {
+      const response = await fetch(`/api/lookup/usda-food?fdcId=${encodeURIComponent(candidate.sourceId)}`, {
+        signal: lookupTimeoutSignal(),
+      });
+      if (response.ok) {
+        const body = (await response.json()) as { portions?: UsdaPortion[] };
+        portions = Array.isArray(body.portions) ? body.portions : [];
+      }
+    } catch {
+      portions = [];
+    }
+    if (token !== pickToken.current) return; // the user searched again / picked something else meanwhile
+
+    setResolvingRowKey(null);
+    if (portions.length === 0) {
+      handlePick(candidate);
+      return;
+    }
+    setPortionChoice({ rowKey, candidate, portions });
+    setSelectedPortion(0);
   }
 
   return (
@@ -130,7 +223,12 @@ export function FoodLookupPanel({ onPick }: FoodLookupPanelProps) {
       <DisclosureButton
         label="Look up a food (barcode or search)"
         open={open}
-        onToggle={() => setOpen((prev) => !prev)}
+        onToggle={() => {
+          // Closing cancels any in-flight "Use this" details fetch, so a late response can't
+          // overwrite what the user types into the form meanwhile.
+          if (open) clearPortionState();
+          setOpen((prev) => !prev);
+        }}
         controls={panelId}
       />
       {open && (
@@ -140,7 +238,7 @@ export function FoodLookupPanel({ onPick }: FoodLookupPanelProps) {
               type="button"
               role="tab"
               aria-selected={tab === "search"}
-              onClick={() => setTab("search")}
+              onClick={() => switchTab("search")}
               className={`rounded-full px-3 py-1 text-sm font-medium transition-colors ${
                 tab === "search" ? "bg-accent-soft text-ink" : "text-muted hover:bg-slate-100"
               }`}
@@ -151,7 +249,7 @@ export function FoodLookupPanel({ onPick }: FoodLookupPanelProps) {
               type="button"
               role="tab"
               aria-selected={tab === "barcode"}
-              onClick={() => setTab("barcode")}
+              onClick={() => switchTab("barcode")}
               className={`rounded-full px-3 py-1 text-sm font-medium transition-colors ${
                 tab === "barcode" ? "bg-accent-soft text-ink" : "text-muted hover:bg-slate-100"
               }`}
@@ -211,34 +309,118 @@ export function FoodLookupPanel({ onPick }: FoodLookupPanelProps) {
 
           {status === "results" && results.length > 0 && (
             <ul className="flex flex-col gap-2">
-              {results.map((candidate, index) => (
+              {results.map((candidate, index) => {
                 // qa-reviewer N-5: `sourceId` falls back to the candidate's own description when a
                 // provider omits a real id (e.g. USDA with no `fdcId`), so two same-named results
                 // can collide on `source-sourceId` alone. The result list's own array index is
                 // stable for a single render of one search/lookup response, so folding it in makes
                 // the key collision-proof for this list without needing a hash of the full
                 // candidate.
-                <li
-                  key={`${candidate.source}-${candidate.sourceId}-${index}`}
-                  className="flex items-center justify-between gap-3 rounded-lg border border-line bg-white px-3 py-2"
-                >
-                  <div className="flex flex-col">
-                    <span className="text-sm font-medium text-ink">{candidate.name}</span>
-                    <span className="text-xs text-muted">
-                      {candidate.quantity} {candidate.unit ?? "unit"} —{" "}
-                      {Math.round(candidate.caloriesPerUnit)} kcal /{" "}
-                      {Math.round(candidate.proteinGPerUnit * 10) / 10} g protein
-                    </span>
-                  </div>
-                  <Button type="button" size="sm" variant="secondary" onClick={() => handlePick(candidate)}>
-                    Use this
-                  </Button>
-                </li>
-              ))}
+                const rowKey = `${candidate.source}-${candidate.sourceId}-${index}`;
+                const choice = portionChoice?.rowKey === rowKey ? portionChoice : null;
+                // A per-100 g USDA row gets its household portions on the next step, so say so
+                // here: otherwise the list reads as if 100 g is all there is (Jeff, 2026-12-14).
+                const offersPortions = canOfferUsdaPortions(candidate);
+                return (
+                  <li key={rowKey} className="rounded-lg border border-line bg-white px-3 py-2">
+                    <div className="flex items-center justify-between gap-3">
+                      <div className="flex flex-col">
+                        <span className="text-sm font-medium text-ink">{candidate.name}</span>
+                        <span className="text-xs text-muted">{describeCandidate(candidate)}</span>
+                        {offersPortions && (
+                          <span className="text-xs text-muted">Pick a portion next (e.g. 1 cup, 1 egg)</span>
+                        )}
+                      </div>
+                      {!choice && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={resolvingRowKey !== null}
+                          onClick={() => handleUse(candidate, rowKey)}
+                        >
+                          {resolvingRowKey === rowKey
+                            ? "Loading…"
+                            : offersPortions
+                              ? "Choose portion"
+                              : "Use this"}
+                        </Button>
+                      )}
+                    </div>
+                    {choice && (
+                      <PortionPicker
+                        choice={choice}
+                        selected={selectedPortion}
+                        onSelect={setSelectedPortion}
+                        onUse={handlePick}
+                      />
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           )}
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * The in-row "Portion" select shown after picking a USDA per-100 g result that has household portions.
+ * Household portions come first (the first is preselected), then the plain "100 g" fallback. A plain
+ * native `<select>`, per this project's convention. Not a `<form>` (this panel lives inside
+ * `FoodEntryForm`'s/`MealItemForm`'s own form) -- a `type="button"` does the work.
+ */
+function PortionPicker({
+  choice,
+  selected,
+  onSelect,
+  onUse,
+}: {
+  choice: PortionChoice;
+  selected: number;
+  onSelect: (index: number) => void;
+  onUse: (candidate: FoodCandidate) => void;
+}) {
+  const selectId = useId();
+  const options = [
+    ...choice.portions.map((portion) => ({
+      candidate: candidateForUsdaPortion(choice.candidate, portion),
+      grams: ` (${Math.round(portion.gramWeight * 10) / 10} g)`,
+    })),
+    { candidate: choice.candidate, grams: "" },
+  ];
+
+  return (
+    <div className="mt-2 flex flex-wrap items-end gap-2">
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <label htmlFor={selectId} className={labelClass}>
+          Portion
+        </label>
+        <select
+          id={selectId}
+          autoComplete="off"
+          value={selected}
+          onChange={(e) => onSelect(Number(e.target.value))}
+          className={inputClass}
+        >
+          {options.map(({ candidate, grams }, index) => {
+            const { calories } = candidateTotals(candidate);
+            const amount =
+              candidate.basis === "per100g" ? "100 g" : `${candidate.quantity} ${candidate.unit ?? "unit"}`;
+            return (
+              <option key={index} value={index}>
+                {amount}
+                {grams} — {calories} kcal
+              </option>
+            );
+          })}
+        </select>
+      </div>
+      <Button type="button" size="sm" variant="secondary" onClick={() => onUse(options[selected].candidate)}>
+        Use this portion
+      </Button>
     </div>
   );
 }

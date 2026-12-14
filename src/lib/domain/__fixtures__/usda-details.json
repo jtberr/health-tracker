@@ -1,0 +1,275 @@
+{
+ "170379": {
+  "fdcId": 170379,
+  "description": "Broccoli, raw",
+  "dataType": "SR Legacy",
+  "foodPortions": [
+   {
+    "gramWeight": 608,
+    "sequenceNumber": 2,
+    "amount": 1,
+    "modifier": "bunch",
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    }
+   },
+   {
+    "gramWeight": 44,
+    "sequenceNumber": 5,
+    "amount": 0.5,
+    "modifier": "cup, chopped or diced",
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    }
+   },
+   {
+    "gramWeight": 151,
+    "sequenceNumber": 4,
+    "amount": 1,
+    "modifier": "stalk",
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    }
+   },
+   {
+    "gramWeight": 31,
+    "sequenceNumber": 3,
+    "amount": 1,
+    "modifier": "spear (about 5\" long)",
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    }
+   },
+   {
+    "gramWeight": 148,
+    "sequenceNumber": 6,
+    "amount": 1,
+    "modifier": "NLEA serving",
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    }
+   },
+   {
+    "gramWeight": 91,
+    "sequenceNumber": 1,
+    "amount": 1,
+    "modifier": "cup chopped",
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    }
+   }
+  ]
+ },
+ "171884": {
+  "fdcId": 171884,
+  "description": "Beverages, The COCA-COLA company, Minute Maid, Lemonade",
+  "dataType": "SR Legacy",
+  "foodPortions": [
+   {
+    "gramWeight": 240,
+    "sequenceNumber": 1,
+    "amount": 8,
+    "modifier": "fl oz",
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    }
+   }
+  ]
+ },
+ "175104": {
+  "fdcId": 175104,
+  "description": "Beverages, The COCA-COLA company, DASANI, water, bottled, non-carbonated",
+  "dataType": "SR Legacy",
+  "foodPortions": [
+   {
+    "gramWeight": 500,
+    "sequenceNumber": 2,
+    "amount": 1,
+    "modifier": "bottle 16.9 fl oz",
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    }
+   },
+   {
+    "gramWeight": 355,
+    "sequenceNumber": 3,
+    "amount": 1,
+    "modifier": "bottle 12 fl oz",
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    }
+   },
+   {
+    "gramWeight": 29.6,
+    "sequenceNumber": 1,
+    "amount": 1,
+    "modifier": "fl oz",
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    }
+   },
+   {
+    "gramWeight": 591,
+    "sequenceNumber": 4,
+    "amount": 1,
+    "modifier": "bottle 20 fl oz",
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    }
+   }
+  ]
+ },
+ "747447": {
+  "fdcId": 747447,
+  "description": "Broccoli, raw",
+  "dataType": "Foundation",
+  "foodPortions": [
+   {
+    "gramWeight": 76,
+    "sequenceNumber": 1,
+    "amount": 1,
+    "modifier": "chopped",
+    "measureUnit": {
+     "name": "cup",
+     "abbreviation": "cup"
+    }
+   },
+   {
+    "gramWeight": 85,
+    "sequenceNumber": 1,
+    "amount": 1,
+    "measureUnit": {
+     "name": "RACC",
+     "abbreviation": "RACC"
+    }
+   }
+  ]
+ },
+ "748967": {
+  "fdcId": 748967,
+  "description": "Eggs, Grade A, Large, egg whole",
+  "dataType": "Foundation",
+  "foodPortions": [
+   {
+    "gramWeight": 50.3,
+    "sequenceNumber": 1,
+    "amount": 1,
+    "modifier": "whole without shell",
+    "measureUnit": {
+     "name": "egg",
+     "abbreviation": "egg"
+    }
+   },
+   {
+    "gramWeight": 50,
+    "sequenceNumber": 1,
+    "amount": 1,
+    "measureUnit": {
+     "name": "RACC",
+     "abbreviation": "RACC"
+    }
+   }
+  ]
+ },
+ "2549992": {
+  "fdcId": 2549992,
+  "description": "BROCCOLI",
+  "dataType": "Branded",
+  "foodPortions": []
+ },
+ "2709643": {
+  "fdcId": 2709643,
+  "description": "Broccoli, raw",
+  "dataType": "Survey (FNDDS)",
+  "foodPortions": [
+   {
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    },
+    "modifier": "90000",
+    "gramWeight": 45,
+    "portionDescription": "Quantity not specified",
+    "sequenceNumber": 4
+   },
+   {
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    },
+    "modifier": "60782",
+    "gramWeight": 10,
+    "portionDescription": "1 floweret",
+    "sequenceNumber": 3
+   },
+   {
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    },
+    "modifier": "61667",
+    "gramWeight": 10,
+    "portionDescription": "1 piece",
+    "sequenceNumber": 2
+   },
+   {
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    },
+    "modifier": "10205",
+    "gramWeight": 90,
+    "portionDescription": "1 cup",
+    "sequenceNumber": 1
+   }
+  ]
+ },
+ "2710186": {
+  "fdcId": 2710186,
+  "description": "Olive oil",
+  "dataType": "Survey (FNDDS)",
+  "foodPortions": [
+   {
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    },
+    "modifier": "10205",
+    "gramWeight": 224,
+    "portionDescription": "1 cup",
+    "sequenceNumber": 1
+   },
+   {
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    },
+    "modifier": "21000",
+    "gramWeight": 14,
+    "portionDescription": "1 tablespoon",
+    "sequenceNumber": 2
+   },
+   {
+    "measureUnit": {
+     "name": "undetermined",
+     "abbreviation": "undetermined"
+    },
+    "modifier": "90000",
+    "gramWeight": 14,
+    "portionDescription": "Quantity not specified",
+    "sequenceNumber": 3
+   }
+  ]
+ }
+}

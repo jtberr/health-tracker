@@ -1,9 +1,15 @@
 # Progress
 # Health Tracker
 
-**Last updated**: 2026-08-17
+**Last updated**: 2026-12-01
 
-> **Next action (2026-08-17):** **Phase 9 ("PWA-lite shell") is qa-reviewed — READY TO GATE, no
+> **Next action (2026-12-01):** **Phase 10 (AI nutrition estimate) is designed, not built — it needs Jeff's
+> answers on provider, data-flow consent, model and spend cap before a developer starts.** See Up Next item -4.
+> **Phase 6b (USDA "always 100 g") is IMPLEMENTED, both parts (2026-12-01, developer) — ready for qa-reviewer,
+> not yet committed.** Docker was down, so no e2e run and no browser drive yet; see Up Next item -5 and the
+> "Phase 6b implemented" Completed entry.
+>
+> **Previously (2026-08-17):** **Phase 9 ("PWA-lite shell") is qa-reviewed — READY TO GATE, no
 > blocking findings.** Independently verified: `/manifest.webmanifest` is valid JSON with
 > `display: "standalone"`/`start_url: "/"`/real icons; `theme_color`/`background_color` genuinely
 > match Phase 8i's current `--ink`/`--canvas` tokens (not stale pre-8i values); all four generated
@@ -4795,7 +4801,240 @@ state, plus 630/630 unit tests. All three are ready for qa-reviewer.**
   e2e run and no browser check — Docker/local Supabase was not running this session. Not
   qa-reviewed.
 
+- [x] **Phase 6b ("USDA search results all come back as 100 g") implemented, Parts 1 and 2** (2026-12-01,
+  developer), against design doc §8 "Phase 6b" and DECISIONS.md "USDA 'always 100 g'…". **Not committed, not
+  qa-reviewed, and NOT verified end to end in a browser or against the e2e suite (Docker/local Supabase was not
+  running) — see "Not verified" below.**
+  - **What the real USDA data showed (captured with the real key, 2026-12-01; ~160 search results over 16
+    queries plus 13 details responses; trimmed fixtures in `src/lib/domain/__fixtures__/usda-search.json` and
+    `usda-details.json`, scanned: no key in either file or anywhere in the repo).**
+    - **Confirmed:** Foundation, SR Legacy and Survey (FNDDS) search results carry **no** `servingSize`,
+      `servingSizeUnit` or `householdServingFullText` at all, so for generic foods "100 g" is the only thing
+      search can offer. Only Branded results carry serving fields. A "broccoli" search returns 5 Branded then
+      3 FNDDS, 1 Foundation, 1 SR Legacy; "chicken breast" and "cheddar cheese" return 10 Branded and no
+      generic food at all.
+    - **Branded serving unit spellings seen:** `g` (31), `ml` (27), `MLT` (3), `GRM` (1). The old code accepted
+      only `g`, so every ml/MLT/GRM Branded product (milk, juice, oil, soda) fell to 100 g. Branded nutrient
+      values are per 100 g **or per 100 ml to match the serving unit**: whole milk 62 kcal/100 ml x 2.4 = 149 =
+      the label's 240 ml calories, so ml scales exactly like g.
+    - **`householdServingFullText` shapes seen:** fractions (`1/2 cup`, `2/3 cup`, `3/4 cup`), decimals
+      (`0.25 cup`, `0.667 CUP | ABOUT` — a literal pipe suffix), ONZ/OZA/GRM spellings (`2 ONZ`, `8 OZA` = 240 ml
+      so fluid ounces, `15 GRM`), uppercase nouns (`1 CHICKEN BREAST`, `1 TRAY`), parentheticals (`3/4 cup (20g)
+      (age 1-3 years)`), and unparseable ones with no leading number (`Frosted Cheerios`, `with 1/2 cup skim
+      milk`, `3/4 cup with 1/2 cup skim milk`). The old parser rejected fractions, so "1/2 cup" was 100 g.
+    - **One more silent drop found:** Foundation "Rice, white, puffed" has no energy 1008, only 2047 (Atwater
+      General), so it was dropped entirely. 1 of 160 results, but it is exactly the kind of generic food users
+      search for.
+    - **Details endpoint (`/v1/food/{fdcId}`) `foodPortions` has THREE shapes**, which the design did not
+      anticipate: Foundation `{amount, gramWeight, measureUnit:{name:"cup"}, modifier:"chopped"}`; SR Legacy
+      `measureUnit.name` is the placeholder `"undetermined"` and the words are in `modifier` (`"cup, chopped or
+      diced"`, `"stalk"`, `"bottle 16.9 fl oz"`); FNDDS has no `amount`, text in `portionDescription` (`"1 cup"`),
+      and `modifier` is a **numeric code** (`"10205"`). Noise to drop: FNDDS "Quantity not specified", and a
+      Foundation measure literally named "RACC". Branded details return `foodPortions: []`.
+      `format=abridged` drops `foodPortions`, so the route uses the full response (about 480 KB for a Foundation
+      food, server-side only).
+  - **Part 1.** `lib/domain/lookup.ts`: `unitFromServingLabel` accepts simple fractions and mixed numbers
+    (rounded to 3 places so 1/3 reads 0.333, with per-unit derived from the rounded quantity so
+    `quantity x perUnit` still equals the label total), ignores a `| ...` suffix, and maps ONZ/OZA/GRM to oz/fl
+    oz/g. `normalizeUsdaFood` accepts `g`/`GRM`/`ml`/`MLT` serving units, falls back to energy 2047/2048, and
+    marks the flat fallback with a new optional `FoodCandidate.basis` (`"per100g"` | `"per100ml"`; an
+    unparseable ml serving is labelled "100 ml", not "100 g"). New pure `candidateTotals`. `FoodLookupPanel`
+    rows now read "Per 100 g — 31 kcal · 2.6 g protein" or "1 cup — 20 kcal · 2 g protein" (total for the stated
+    quantity, never the per-unit figure).
+  - **Part 2.** New `GET /api/lookup/usda-food?fdcId=<digits>` (`src/app/api/lookup/usda-food/route.ts`): 401
+    first, then 429 from the **same** rate-limit bucket as `/search`, then 400 (digits only, max 12, because the
+    id goes into a URL path), then 502 (no key / USDA failure), else `{ portions }` (possibly empty; a USDA 404
+    is an empty list, not an error). Adapter `fetchUsdaFoodDetails` in `lib/lookup/usda.ts`, `lookupTimeoutSignal`,
+    base URL overridable with new `USDA_FOOD_URL` (documented in `.env.example`), only the id and key leave the
+    server. Pure `usdaPortionsFromFood`, `candidateForUsdaPortion`, `canOfferUsdaPortions` in `lookup.ts`.
+    `FoodLookupPanel`: "Use this" on a USDA per-100 g result makes one details call; with portions the row
+    expands in place to a native "Portion" select (household portions first, first preselected, then "100 g") and
+    "Use this portion"; **any** failure, timeout, 429 or no portions silently picks the 100 g candidate as today.
+    Never auto-submits. It is in the shared panel, so `FoodEntryForm` and `MealItemForm` both get it. A stale
+    details response (user searched again meanwhile) is discarded via a token ref.
+  - **Deliberate scoping, flagged:** portions are offered only for `source === "usda"` + `basis === "per100g"` +
+    numeric fdc id. Not for Branded (their details have no portions), not for per-100 ml results (a gram weight
+    can't scale a per-ml figure), not for Open Food Facts.
+  - **Existing tests legitimately changed (same change):** `lookup.test.ts` (3 `toEqual` fallbacks gained
+    `basis`; the old "ml falls back" test now asserts an unsupported unit such as `oz` falls back, with two new
+    tests for ml scaling and per-100 ml labelling), `lookup.qa.test.ts` ("1/2 cup" is no longer rejected; "ml
+    ignored" now uses `oz`). Existing e2e mocks supply candidates without `basis`, so they take the direct-pick
+    path and are unaffected by design (not run, see below).
+  - **New tests:** `lookup-usda.fixtures.test.ts` (real-data parser/normalizer/portions, 24), `lookup.test.ts`
+    additions (9), `usda-food/route.test.ts` (7: 401 before provider, 400 for 8 bad ids, 502s, key never
+    echoed, empty portions, shared rate-limit bucket), `usda.test.ts` (+4 adapter), `FoodLookupPanel.test.tsx`
+    (11: row totals, portion select order/labels, portion pick, 100 g option, five silent-fallback causes, no
+    details call for Branded/OFF/per-100 ml).
+  - **Verified:** `npm run lint`, `npx tsc --noEmit` and `npm run build` clean (route built as dynamic).
+    `npx vitest run --exclude "src/lib/actions/**"`: **716/716**. A throwaway script (deleted) ran the real
+    adapters against live USDA for broccoli / chicken breast / white rice / olive oil: search, normalize, details
+    and portions all worked end to end (e.g. Foundation broccoli: 100 g = 31 kcal, then "1 cup, chopped (76 g)" =
+    24 kcal; "Rice, white, puffed" returned no portions and would fall back).
+  - **Not verified (could not):** Docker/local Supabase was not running, so (a) the DB-backed integration tests
+    in `src/lib/actions/*` were not run (nothing there touches this change), (b) **no e2e file was run**, and (c)
+    **the flow was never driven in a real browser** (login needs Supabase). The in-panel behaviour is covered only
+    by the jsdom component tests above. **No new Playwright acceptance tests were written** (design §8 lists
+    `page.route("**/api/lookup/usda-food**")` cases for portion chosen / no portions / 502; that is
+    qa-reviewer's suite). Before approving, someone should run `e2e/phase6-acceptance.spec.ts` and
+    `e2e/phase7-acceptance.spec.ts` (the `FoodLookupPanel` reuse inside `MealItemForm`) and click through one real
+    USDA search by hand.
+  - **Known data limits, not fixed:** some Branded records have a wrong `servingSize` (e.g. `1 g` beside `0.95
+    ONZ`), which scales a row's totals wrongly; nothing cheap can detect it. Unit text keeps USDA's wording
+    lower-cased (e.g. "nlea serving", "cup chopped"). FNDDS lists "1 cup" etc. for composite dishes ("Beef and
+    broccoli"), which is correct but can look odd beside a plain food.
+
+- [x] **Phase 6b qa-reviewed** (2026-12-07, qa-reviewer). **Verdict: ready to gate. No blocking findings.**
+  Spec: design doc §8 "Phase 6b" (and its as-built note), §5 note, DECISIONS "USDA 'always 100 g'…" and "Phase 6b as
+  built…". Tests written from the spec's formulas and the captured fixtures, not from the implementation.
+  - **Environment note first, because it shapes every number below.** The Supabase stack running on 54321/54322
+    when this review started belonged to a **different project (`vet-cert`)**, not health-tracker. Nothing was run
+    against it (confirmed afterwards: 0 auth users created there), and it was not stopped. Instead health-tracker's
+    own stack was started from a **scratch copy of `supabase/` with every port shifted +1000** (`--workdir`, API on
+    55321), pinned to the repo's own `.temp` service versions, and the shifted URL/keys were passed as process env
+    (which `@next/env` does not override). **No repo file was edited for this.** The scratch stack is still running
+    (project `health-tracker`, ports 55321-55329); stop it with
+    `npx supabase stop --workdir <scratch>/ht-stack` or `docker stop` on the `*_health-tracker` containers.
+  - **New independent tests (all green):**
+    - `e2e/phase6b-acceptance.spec.ts`, **33 tests**. Block 1 (18, browser-mocked `/api/lookup/search` and
+      `/api/lookup/usda-food`, runs in any full run): row totals ("Per 100 g — 31 kcal · 2.6 g protein", "1 cup —
+      20 kcal…", "Per 100 ml — 62 kcal…"); a per-100 g pick opens "Portion" with household portions first and the
+      first preselected; a chosen portion prefills quantity/unit/per-unit exactly per the spec formula and saves the
+      right DB totals; the "100 g" option works; **every failure path falls back silently to the 100 g prefill**
+      (502, 429, 401, empty portions, malformed body, network abort, and a real 10 s client timeout); **no details
+      call** for Branded, per-100 ml, Open Food Facts, or a non-numeric USDA id; nothing auto-submits; a late
+      response after searching again is discarded; the picker also works in `MealItemForm` on `/meals`. Block 2
+      (15, **real Route Handlers against a local mock USDA serving the captured real responses**, gated on
+      `QA6B_MOCK_USDA_PORT` + `USDA_SEARCH_URL`/`USDA_FOOD_URL`, run command in the file header): captured
+      "broccoli"/"whole milk" rows through the real normalizer (incl. 2/3 cup, 3 ONZ, ml/MLT); Foundation (RACC
+      dropped), SR Legacy ("undetermined" + modifier, sequenceNumber order) and FNDDS (portionDescription, no
+      "Quantity not specified", no numeric codes) portion lists; upstream 500/404/empty/hang all fall back; **the
+      upstream request carries only `/food/<id>?api_key=…`, no cookie, no auth header, no user id/email**; 401
+      before any upstream call; 14 hostile `fdcId`s (path traversal, encoded slash, `?`/`#`, exponent, hex,
+      negative, full-width and Arabic-Indic digits, 13 digits, NUL) all 400 with zero upstream requests; key never
+      in any body/header; only `{ portions }` comes back; the rate-limit bucket is shared **in both directions**.
+    - `src/lib/domain/lookup-6b.qa.test.ts`, **24 tests**: the spec's portion formula checked on every captured
+      real portion for 5 nutrient profiles; hostile `usdaPortionsFromFood` input never throws or yields an unusable
+      portion; fraction/zero/no-unit parse edges; generic results over the whole captured search set are all
+      `per100g` and portion-eligible; `canOfferUsdaPortions` gate.
+  - **Results.** Lint / `tsc` / `npm run build` clean (`/api/lookup/usda-food` dynamic). Unit, full serial run
+    incl. the DB-backed `src/lib/actions/*`: **804/806** before my 24 were added (+24 = 828/830 with them). The two
+    failures are unrelated to 6b: `meals.test.ts` "rejects a meal dated tomorrow" (documented UTC-boundary flake
+    0-pre-b; run at ~01:55 UTC) and `meals-pinning.qa.test.ts` "anon role still has no read/write grant" (see E-1
+    below). Non-DB unit: 716/716 (matches the developer). `phase6-acceptance` + `phase7-acceptance`: **56/56**.
+    Full `npx playwright test --workers=1`, fresh `.next`, fresh server: **504 passed, 1 failed, 15 skipped**
+    (520; 16.8 min). The failure is the documented pre-existing `phase4-acceptance` "no-future metric date (UTC
+    browser)" flake (run straddled ~02:00 UTC); the 15 skipped are this review's env-gated mock-upstream block,
+    run separately: **15/15**.
+  - **Existing tests changed in the diff were changed legitimately, not loosened.** `lookup.test.ts`/
+    `lookup.qa.test.ts`: the "rejects 1/2 cup" test pinned exactly the behaviour the spec told the developer to
+    change and was replaced with a stricter "0.5, never 1"; the "ml falls back" cases moved to `oz` (still covering
+    the unsupported-unit branch) with ml getting its own positive tests; `basis` additions tighten `toEqual`s.
+    `usda.test.ts` is purely additive. Fixtures contain no key (the real key value was searched for repo-wide and in
+    `.next`: only the local Turbopack dev cache on disk, never `.next/static` or the production output).
+  - **Non-blocking notes:**
+    - **N-1 (worth fixing): a late details response overwrites what the user typed.** Click "Use this" on a
+      per-100 g result, close the lookup panel while it shows "Loading…", type a name by hand: when the response
+      lands (up to 10 s later), `onPick` fires and replaces the name/quantity/unit/calories/protein. Closing the
+      panel (or switching to the Barcode tab) does not bump `pickToken`, so the stale-response guard only covers
+      "searched again". Pinned in the e2e file as "FINDING N-1 (pinned, NOT endorsed)". Nothing is saved without
+      the user pressing Add, so not blocking, but it silently replaces user input. Fix: bump `pickToken` (via
+      `clearPortionState`) when the panel closes or the tab changes.
+    - **N-2: blank override vars in `.env.example` break lookups.** `.env.example` (whose header says "copy this
+      file to .env.local") now ships `USDA_FOOD_URL=` blank; `@next/env` loads that as `""` and
+      `process.env.USDA_FOOD_URL ?? default` keeps `""`, so `new URL("/747447")` throws and every details call
+      returns 502. Verified. Portions are then silently never offered. The same pre-existing pattern already breaks
+      search (`USDA_SEARCH_URL=`) and barcode (`OPEN_FOOD_FACTS_BASE_URL=`). Jeff's `.env.local` does not define
+      these, so it is latent. Fix: `||` instead of `??` in both adapters, or comment the three lines out.
+    - **N-3: rows show a total the 100 g prefill can't save exactly.** The row says "Per 100 g — … 2.6 g protein",
+      but the form rounds per-gram per-unit values to 2 dp (and the DB column is `numeric(10,2)`), so 0.0257 g/g
+      saves as 0.03 g/g = 3 g per 100 g. Up to ±0.5 g protein / ±0.5 kcal per 100 g, scaling with quantity. Not new
+      in 6b (same as Phase 6's per-100 g fallback), but now visible because the row prints the precise figure.
+      Choosing a household portion avoids it (per-unit is per portion, not per gram).
+    - **N-4 (cosmetic):** a parsed fraction shows as a decimal in the row and quantity field ("0.667 cup", "0.333
+      cup"), and USDA unit words are lower-cased ("nlea serving", "cup chopped"). Already acknowledged by the
+      developer; no data impact.
+    - **N-5: both client and server use the same 10 s timeout** for the details call, so on a hung upstream the
+      client usually aborts at about the moment the server would have answered 502. The outcome is the same silent
+      fallback either way (verified both paths); noted only because a later change to one timeout could make the
+      user wait ~20 s.
+  - **Environment findings (not 6b):**
+    - **E-1: with the current Supabase CLI, `anon` gets full CRUD grants on every `public` table.** The CLI is not
+      a repo dependency (`npx` fetched 3.5.0; CI's `setup-cli` uses `version: latest`). On a fresh stack, even with
+      Postgres pinned to the repo's 17.6.1.155, the default ACL grants `anon` `arwdDxtm`, so all six tables have
+      anon SELECT/INSERT/UPDATE/DELETE. The migration's header relies on the default ACL being restrictive and
+      never `REVOKE`s. RLS still blocks every row for `anon` (policies need `auth.uid()`), so no data is exposed,
+      but the "nothing granted to anon" defence-in-depth claim is false on current tooling. Only
+      `meals-pinning.qa.test.ts` (which queries grants directly) catches it; `phase2-acceptance`'s anon check reads
+      through RLS and correctly still passes. Recommend an explicit
+      `revoke … from anon` migration (architect's call) and pinning the CLI version.
+    - **E-2:** port 59876 (and wider 59235-59924) is in a Windows-reserved TCP range on this machine (`winnat`, as
+      in the Phase 8k E-1); the mock-upstream block uses 47123.
+
+- [x] **Phase 6b QA notes N-1 and N-2 fixed** (2026-12-08, developer; not committed). **N-1**: `FoodLookupPanel`
+  now bumps `pickToken` (via `clearPortionState`) when the panel is closed, when the tab changes, and on unmount,
+  so a late `/api/lookup/usda-food` response (including the silent 100 g fallback) never calls `onPick` after
+  cancellation. New unit tests (4) in `FoodLookupPanel.test.tsx` (close, close-with-no-portions, tab switch,
+  unmount); negative control confirmed the no-portions-close and tab-switch tests fail without the fix (the
+  portions-case close test only sets state, so it passes either way). The e2e test pinned as "FINDING N-1 …
+  NOT endorsed" in `e2e/phase6b-acceptance.spec.ts` was flipped in place to assert the typed value survives.
+  **N-2**: `USDA_SEARCH_URL`, `USDA_FOOD_URL` and `OPEN_FOOD_FACTS_BASE_URL` are now read as
+  `process.env.X?.trim() || default`, so blank `.env.example` lines no longer break lookups; tests added in
+  `usda.test.ts` and `openfoodfacts.test.ts`. `.env.example` unchanged. **Verified**: lint, `tsc --noEmit`,
+  `npx vitest run --exclude "src/lib/actions/**"` 746/746. **Not verified**: the flipped e2e test was NOT run
+  (no health-tracker Supabase env values to hand; nothing run against the `vet-cert` stack on 54321).
+
+- [x] **Phase 6b follow-up from Jeff's manual test (2026-12-14, direct edit, not committed).** A "fried egg"
+  search showed only "Per 100 g" rows, reading as if 100 g was all on offer (the portion picker appeared only
+  after clicking). `FoodLookupPanel` now labels per-100 g USDA rows (exactly the rows `canOfferUsdaPortions`
+  accepts) with "Pick a portion next (e.g. 1 cup, 1 egg)" and renames their button "Choose portion"; every
+  other row keeps "Use this". No extra USDA calls. Tests: 5 unit clicks retargeted + 2 new unit tests;
+  `e2e/phase6b-acceptance.spec.ts`'s `useRow` helper accepts either label. Verified: lint, tsc,
+  `FoodLookupPanel.test.tsx` 17/17, `phase6` + `phase6b` e2e 45/45 (15 env-gated skipped). Known wrinkle: if
+  USDA has no portions for a row, "Choose portion" still silently fills 100 g.
+
 ## Up Next
+-5. **Phase 6b APPROVED by Jeff and pushed (2026-12-14). QA-reviewed 2026-12-07; N-1 and N-2 fixed 2026-12-08; "Choose portion" label added 2026-12-14.
+   ** See the "Phase 6b qa-reviewed" Completed entry (5 non-blocking notes; N-1, a late details response
+   overwriting typed values, is the one worth fixing). Original status below kept for the record.
+   **Phase 6b ("USDA search results all come back as 100 g") IMPLEMENTED (2026-12-01, developer), both parts —
+   awaiting qa-reviewer and Jeff. See the "Phase 6b implemented" Completed entry above for what the real USDA
+   data showed, what changed and, importantly, what was NOT verified (no e2e run, no browser drive; Docker was
+   down).** Original design note, kept for the record — Jeff approved
+   BOTH parts (2026-12-01). Design: `docs/architecture/food-weight-tracker.md` §8 "Phase 6b" (plus a §5 note).
+   Reasoning: DECISIONS.md "USDA 'always 100 g'…" (2026-12-01).
+   - **Cause (from the code):** `normalizeUsdaFood` uses a household serving only when
+     `householdServingFullText` parses, `servingSize` > 0 and `servingSizeUnit` is exactly "g". Otherwise it
+     falls back to 100 g. The search sends no `dataType` filter and never fetches per-food portions.
+     Fractions like "1/2 cup" fail to parse. All USDA test fixtures are hand-written. Likely, but **not
+     verified** (no network in the design session): generic USDA foods have no serving fields in search
+     results at all.
+   - **Part 1 (developer, now):**
+     - Capture 4–5 real USDA search responses as fixtures, and record the `dataType`s and serving fields seen.
+     - Fix the "100 g — 2 kcal" result-row display; moved here from Phase 10.
+     - Loosen fraction and gram-unit parsing only where the captured data shows it is needed.
+   - **Part 2 (approved by Jeff 2026-12-01):** on "Use this" for a 100 g result, fetch that food's household portions through a
+     new auth-gated `/api/lookup/usda-food` route (one extra USDA call per pick) and offer them in a "Portion"
+     select; on any failure, fall back to 100 g.
+   - Land before Phase 10 if both are in flight.
+-4. **Phase 10 ("AI nutrition estimate from a description") DESIGNED (2026-12-01, architect), ready for
+   developer once Jeff answers four questions. Design only — no code written.** Jeff asked for an "AI lookup"
+   for unlabelled foods and composite meals. Verdict: feasible and small, because Phase 6 already built the
+   proxy pattern, `FoodCandidate`, per-unit normalization and the shared `FoodLookupPanel`. Design:
+   `docs/architecture/food-weight-tracker.md` §2, §3.1, §3.3, §3.4 ("AI nutrition estimate — a fourth lookup
+   tab…"), §4, §5, §6, §7 and §8 "Phase 10". Reasoning: the seven 2026-12-01 entries at the end of
+   `ai-context/DECISIONS.md`.
+   - **v1**: a third "Describe" tab in `FoodLookupPanel` (so both `FoodEntryForm` and `MealItemForm` get it),
+     plus an "Estimate it with AI instead" hand-off when USDA search finds nothing. New `POST
+     /api/lookup/estimate` (auth-gated, per-user rate limit), server-only `lib/lookup/anthropic.ts`, pure
+     `lib/domain/ai-estimate.ts`. One aggregate estimate prefills **one** entry/item; assumptions and
+     ingredient breakdown are shown on an "AI estimate" card; totals are summed in code and converted to
+     per-unit so quantity edits recompute. Never auto-submits. No schema, no Server Action, no CI change.
+     (The "100 g — 2 kcal" row-display bug found during this design moved to Phase 6b, item -5.)
+   - **Deferred**: photo input; splitting an estimate into multiple entries/meal items; a stored "AI" marker.
+   - **BLOCKING — Jeff must answer before a developer starts** (record answers in DECISIONS.md): (1) provider
+     (recommended Anthropic); (2) consent to sending free-text food descriptions, no identity, to that provider,
+     after reading its data terms; (3) model (recommended `claude-sonnet-5-5`, about $0.006 per estimate; Opus
+     and Haiku costs in §5); (4) a monthly spend limit in the provider console (suggested $10).
 -3. **Set up custom SMTP via Resend to unblock branded confirmation/reset emails (Jeff, 2026-08-24:
    defer for now, revisit later).** Branded HTML templates already exist —
    `supabase/templates/{confirmation,recovery}.html`, wired into `supabase/config.toml`'s
